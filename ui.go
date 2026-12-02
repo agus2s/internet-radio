@@ -367,7 +367,7 @@ func (a *app) playerView(winW int) string {
 	}
 
 	lines := []string{
-		a.titleLine(cw, "INTERNET RADIO PLAYER", "INETRADIO"),
+		a.titleLine(cw, "📻 INTERNET RADIO", "🎧 INETRADIO"),
 		a.dividerLine(cw),
 		insetBlock(a.lcdView(cw-2), 1, 1),
 		blankLine(cw),
@@ -400,9 +400,9 @@ func (a *app) playlistView(winW int, search searchState, cursor int) string {
 	}
 
 	lines := []string{
-		a.titleLine(cw, "PLAYLIST", right),
+		a.titleLine(cw, "🎶 PLAYLIST", right),
 		a.dividerLine(cw),
-		bodyLine(cw, lipgloss.NewStyle().Foreground(colYellow).Bold(true).Width(cw-2).Render("#  CHANNEL")),
+		bodyLine(cw, lipgloss.NewStyle().Foreground(colYellow).Bold(true).Width(cw-2).Render("#   📡 CHANNEL")),
 	}
 
 	// Saat mencari, daftar yang tampil hanya channel yang cocok; kalau tidak,
@@ -625,16 +625,24 @@ func (a *app) timeInfoLine(w int) string {
 }
 
 func (a *app) volumeLine(w int) string {
-	label := lipgloss.NewStyle().Foreground(colGray).Render("VOL")
 	if a.muted {
+		label := lipgloss.NewStyle().Foreground(colRed).Render("🔇")
 		return padLine(w, lipgloss.JoinHorizontal(lipgloss.Top,
 			label, " ",
 			lipgloss.NewStyle().Foreground(colRed).Bold(true).Render("[ MUTE ]")))
 	}
 
+	icon := "🔊"
+	if a.level == 0 {
+		icon = "🔈"
+	} else if a.level <= 5 {
+		icon = "🔉"
+	}
+	label := lipgloss.NewStyle().Foreground(colGray).Render(icon)
+
 	barW := 12
 	if w < 24 {
-		barW = w - 12
+		barW = w - 11
 		if barW < 2 {
 			barW = 2
 		}
@@ -658,7 +666,7 @@ func (a *app) seekLine(w int) string {
 		label, color = "PAUSE", colYellow
 	}
 
-	barW := w - len(label) - 3
+	barW := w - lipgloss.Width(label) - 3
 	if barW < 6 {
 		barW = 6
 	}
@@ -738,13 +746,20 @@ func (a *app) buttonLine(w int) string {
 
 func (a *app) statusLine(w int) string {
 	status := a.status
-	if a.paused {
-		status = "Jeda"
-	}
-	if a.stopped {
+	icon := "📡"
+	switch {
+	case a.stopped:
 		status = "Berhenti"
+		icon = "⏹️"
+	case a.paused:
+		status = "Jeda"
+		icon = "⏸️"
+	case strings.HasPrefix(a.status, "Memutar"):
+		icon = "🟢"
+	case strings.HasPrefix(a.status, "Gagal") || strings.HasPrefix(a.status, "Terputus"):
+		icon = "❌"
 	}
-	line := "Status: " + status
+	line := icon + " Status: " + status
 	if c := a.cnt.Load(); c != nil && !a.stopped {
 		line += fmt.Sprintf("  %.1f MB", float64(c.Load())/(1024*1024))
 	}
@@ -782,14 +797,29 @@ func truncate(s string, w int) string {
 	if w < 1 {
 		return ""
 	}
-	r := []rune(s)
-	if len(r) <= w {
+	if lipgloss.Width(s) <= w {
 		return s
 	}
 	if w <= 3 {
-		return string(r[:w])
+		var b strings.Builder
+		for _, r := range s {
+			next := b.String() + string(r)
+			if lipgloss.Width(next) > w {
+				break
+			}
+			b.WriteRune(r)
+		}
+		return b.String()
 	}
-	return string(r[:w-3]) + "..."
+	var b strings.Builder
+	for _, r := range s {
+		next := b.String() + string(r)
+		if lipgloss.Width(next)+3 > w {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String() + "..."
 }
 
 // truncateLeft memotong dari kiri supaya bagian akhir teks (yang sedang
@@ -812,15 +842,19 @@ func marquee(s string, w int, now time.Time) string {
 	if w < 1 {
 		return ""
 	}
-	r := []rune(s)
-	if len(r) <= w {
+	if lipgloss.Width(s) <= w {
 		return padLine(w, s)
 	}
+	r := []rune(s)
 	text := append(append([]rune{}, r...), []rune("   ***   ")...)
 	off := int(now.UnixMilli()/250) % len(text)
-	out := make([]rune, w)
-	for i := range out {
-		out[i] = text[(off+i)%len(text)]
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		next := string(text[(off+i)%len(text)])
+		if lipgloss.Width(b.String()+next) > w {
+			break
+		}
+		b.WriteString(next)
 	}
-	return string(out)
+	return padLine(w, b.String())
 }
