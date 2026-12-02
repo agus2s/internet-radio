@@ -18,13 +18,23 @@ type uiModel struct {
 	app      *app
 	width    int
 	height   int
+	cursor   int
 	adding   bool
 	input    string
 	inputErr string
+	search   searchState
+}
+
+// searchState menyimpan status pencarian channel yang aktif lewat tombol "/".
+type searchState struct {
+	active  bool
+	query   string
+	sel     int   // posisi terpilih di dalam results
+	results []int // indeks channel yang cocok
 }
 
 func newUIModel(a *app) uiModel {
-	return uiModel{app: a, width: 80, height: 24}
+	return uiModel{app: a, width: 80, height: 24, cursor: a.index()}
 }
 
 type tickMsg time.Time
@@ -49,6 +59,20 @@ func (m uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m = m.handleAddKey(msg)
 			return m, nil
 		}
+		if m.search.active {
+			m = m.handleSearchKey(msg)
+			return m, nil
+		}
+		if msg.String() == "/" {
+			m.search = searchState{active: true}
+			m.search.results = filterChannels(channels, "")
+			// Mulai dari channel yang sedang diputar supaya daftar tidak
+			// melompat ke atas saat pencarian dibuka.
+			if idx := m.app.index(); idx >= 0 && idx < len(m.search.results) {
+				m.search.sel = idx
+			}
+			return m, nil
+		}
 		if msg.String() == "a" || msg.String() == "A" {
 			m.adding = true
 			m.input = ""
@@ -57,6 +81,18 @@ func (m uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.handleKey(msg.String()) {
 			return m, tea.Quit
+		}
+		if msg.String() == "up" && m.cursor > 0 {
+			m.cursor--
+		}
+		if msg.String() == "down" && m.cursor < len(channels)-1 {
+			m.cursor++
+		}
+		if msg.String() == "enter" {
+			m.app.switchTo(m.cursor)
+		}
+		if msg.String() == "b" || msg.String() == "B" || msg.String() == "n" || msg.String() == "N" || msg.String() == "right" || msg.String() == "z" || msg.String() == "Z" || msg.String() == "p" || msg.String() == "P" || msg.String() == "left" {
+			m.cursor = m.app.index()
 		}
 	}
 	return m, nil
@@ -76,9 +112,9 @@ func (m uiModel) handleKey(key string) bool {
 		m.app.switchTo(m.app.index() + 1)
 	case "z", "Z", "p", "P", "left": // channel sebelumnya
 		m.app.switchTo(m.app.index() - 1)
-	case "up", "+", "=": // volume naik
+	case "+", "=": // volume naik
 		m.app.adjustVolume(1)
-	case "down", "-", "_": // volume turun
+	case "-", "_": // volume turun
 		m.app.adjustVolume(-1)
 	case "m", "M":
 		m.app.toggleMute()
@@ -126,8 +162,63 @@ func (m uiModel) handleAddKey(msg tea.KeyMsg) uiModel {
 	return m
 }
 
-// footer menampilkan baris input URL saat mode tambah channel aktif.
+// handleSearchKey memproses input saat mode pencarian channel aktif.
+// Enter memutar channel terpilih, Up/Down memindahkan pilihan, Esc membatalkan.
+func (m uiModel) handleSearchKey(msg tea.KeyMsg) uiModel {
+	switch msg.String() {
+	case "esc":
+		m.search = searchState{}
+	case "enter":
+		if m.search.sel >= 0 && m.search.sel < len(m.search.results) {
+			m.app.switchTo(m.search.results[m.search.sel])
+			m.search = searchState{}
+		}
+	case "up":
+		if m.search.sel > 0 {
+			m.search.sel--
+		}
+	case "down":
+		if m.search.sel < len(m.search.results)-1 {
+			m.search.sel++
+		}
+	case "backspace", "delete":
+		if r := []rune(m.search.query); len(r) > 0 {
+			m.search.query = string(r[:len(r)-1])
+			m = m.refreshSearch()
+		}
+	case "ctrl+u":
+		m.search.query = ""
+		m = m.refreshSearch()
+	default:
+		if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
+			m.search.query += string(msg.Runes)
+			m = m.refreshSearch()
+		}
+	}
+	return m
+}
+
+// refreshSearch menghitung ulang hasil filter dan menjaga posisi pilihan tetap
+// valid setelah kata kunci berubah.
+func (m uiModel) refreshSearch() uiModel {
+	m.search.results = filterChannels(channels, m.search.query)
+	if m.search.sel >= len(m.search.results) {
+		m.search.sel = len(m.search.results) - 1
+	}
+	if m.search.sel < 0 {
+		m.search.sel = 0
+	}
+	return m
+}
+
+// footer menampilkan baris input URL atau kata kunci pencarian saat aktif.
 func (m uiModel) footer() string {
+	if m.search.active {
+		if len(m.search.results) == 0 {
+			return "Cari: " + m.search.query + "\nTidak ada channel cocok · Esc batal"
+		}
+		return "Cari: " + m.search.query + "\nEnter putar · Up/Down pilih · Esc batal"
+	}
 	if !m.adding {
 		return ""
 	}
@@ -145,7 +236,7 @@ func (m uiModel) View() string {
 	if h <= 0 {
 		h = 24
 	}
-	return m.app.view(w, h, m.footer())
+	return m.app.view(w, h, m.footer(), m.search, m.cursor)
 }
 
 // ---------- visualizer ----------
@@ -228,7 +319,7 @@ const panelHeight = 17
 // copyright ditampilkan di kaki panel playlist.
 const copyright = "© 2026 Agus Supriyadi"
 
-func (a *app) view(width, height int, footer string) string {
+func (a *app) view(width, height int, footer string, search searchState, cursor int) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -241,7 +332,7 @@ func (a *app) view(width, height int, footer string) string {
 	}
 
 	player := a.playerView(winW)
-	playlist := a.playlistView(winW)
+	playlist := a.playlistView(winW, search, cursor)
 	layout := lipgloss.JoinHorizontal(lipgloss.Top, player, " ", playlist)
 
 	if footer != "" {
@@ -297,47 +388,79 @@ func (a *app) playerView(winW int) string {
 		Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
 }
 
-func (a *app) playlistView(winW int) string {
+func (a *app) playlistView(winW int, search searchState, cursor int) string {
 	cw := winW - 2
 	if cw < 16 {
 		cw = 16
 	}
 
+	right := fmt.Sprintf("%d/%d", a.idx+1, len(channels))
+	if search.active {
+		right = fmt.Sprintf("%d hasil", len(search.results))
+	}
+
 	lines := []string{
-		a.titleLine(cw, "PLAYLIST", fmt.Sprintf("%d/%d", a.idx+1, len(channels))),
+		a.titleLine(cw, "PLAYLIST", right),
 		a.dividerLine(cw),
 		bodyLine(cw, lipgloss.NewStyle().Foreground(colYellow).Bold(true).Width(cw-2).Render("#  CHANNEL")),
 	}
 
-	n := len(channels)
+	// Saat mencari, daftar yang tampil hanya channel yang cocok; kalau tidak,
+	// semua channel ditampilkan seperti biasa.
+	list := make([]int, len(channels))
+	for i := range list {
+		list[i] = i
+	}
+	focus := cursor
+	if search.active {
+		list = search.results
+		focus = search.sel
+	}
+
+	n := len(list)
 	size := 10
 	if n < size {
 		size = n
 	}
-	first := a.idx - size/2
-	if first < 0 {
-		first = 0
-	}
-	if first > n-size {
-		first = n - size
-	}
-	for i := first; i < first+size; i++ {
-		prefix := "  "
-		style := lipgloss.NewStyle().Foreground(colSilver)
-		if i == a.idx {
-			prefix = "> "
-			style = style.Background(colBlueHi).Foreground(colWhite).Bold(true)
+	if size == 0 {
+		lines = append(lines, bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(truncate("(tidak ada channel cocok)", cw-2))))
+	} else {
+		first := focus - size/2
+		if first < 0 {
+			first = 0
 		}
-		text := truncate(prefix+fmt.Sprintf("%2d. %s", i+1, channels[i].Name), cw-2)
-		lines = append(lines, bodyLine(cw, style.Width(cw-2).Render(text)))
+		if first > n-size {
+			first = n - size
+		}
+		for i := first; i < first+size; i++ {
+			idx := list[i]
+			prefix := "  "
+			style := lipgloss.NewStyle().Foreground(colSilver)
+			if idx == cursor {
+				prefix = "> "
+			}
+			if search.active && i == focus {
+				style = lipgloss.NewStyle().Background(colBlueHi).Foreground(colWhite).Bold(true)
+			}
+			text := truncate(prefix+fmt.Sprintf("%2d. %s", idx+1, channels[idx].Name), cw-2)
+			lines = append(lines, bodyLine(cw, style.Width(cw-2).Render(text)))
+		}
 	}
 
-	lines = append(lines,
-		a.dividerLine(cw),
-		bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(truncate("x play  c pause  v stop  m mute", cw-2))),
-		bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(truncate("z/b ch  up/dn vol  a add  q quit", cw-2))),
-		bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(truncate(copyright, cw-2))),
-	)
+	if search.active {
+		lines = append(lines,
+			bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(copyrightRule(cw-2))),
+			bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(truncate("↑/↓ pilih  Enter putar  Esc batal", cw-2))),
+			bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(truncate("Ketik untuk mencari channel", cw-2))),
+		)
+	} else {
+		lines = append(lines,
+			bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(copyrightRule(cw-2))),
+			bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(truncate("x play  c pause  v stop  m mute", cw-2))),
+			bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(truncate("↑/↓ pilih  Enter putar  +/- volume", cw-2))),
+			bodyLine(cw, lipgloss.NewStyle().Foreground(colGray).Width(cw-2).Render(truncate("z/b channel  a tambah  / cari  q keluar", cw-2))),
+		)
+	}
 
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
@@ -345,6 +468,16 @@ func (a *app) playlistView(winW int) string {
 		Width(cw).
 		Height(panelHeight).
 		Render(lipgloss.JoinVertical(lipgloss.Left, lines...))
+}
+
+func copyrightRule(width int) string {
+	if width <= lipgloss.Width(copyright) {
+		return truncate(copyright, width)
+	}
+	remaining := width - lipgloss.Width(copyright)
+	left := remaining / 2
+	right := remaining - left
+	return strings.Repeat("─", left) + copyright + strings.Repeat("─", right)
 }
 
 func (a *app) titleLine(w int, left, right string) string {

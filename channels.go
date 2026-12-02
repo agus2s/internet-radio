@@ -61,6 +61,52 @@ var indonesianChannels = []channel{
 // defaultChannels dipakai saat file daftar channel belum ada atau tidak valid.
 var defaultChannels = append(append([]channel{}, germanChannels...), indonesianChannels...)
 
+// mergeDefaultChannels menggabungkan channel dari file dengan channel bawaan
+// yang belum ada. Channel dianggap sudah ada bila URL-nya sama atau namanya
+// sama (nama dibandingkan tanpa membedakan huruf besar/kecil).
+func mergeDefaultChannels(got []channel) (merged, added []channel) {
+	merged = append([]channel{}, got...)
+
+	seenURL := make(map[string]struct{}, len(got))
+	seenName := make(map[string]struct{}, len(got))
+	for _, c := range got {
+		seenURL[strings.TrimSpace(c.URL)] = struct{}{}
+		seenName[strings.ToLower(strings.TrimSpace(c.Name))] = struct{}{}
+	}
+
+	for _, c := range defaultChannels {
+		u := strings.TrimSpace(c.URL)
+		n := strings.ToLower(strings.TrimSpace(c.Name))
+		if _, ok := seenURL[u]; ok {
+			continue
+		}
+		if _, ok := seenName[n]; ok {
+			continue
+		}
+		merged = append(merged, c)
+		added = append(added, c)
+		seenURL[u] = struct{}{}
+		seenName[n] = struct{}{}
+	}
+	return merged, added
+}
+
+// filterChannels mengembalikan indeks channel yang cocok dengan kata kunci.
+// Pencocokan dilakukan pada nama dan URL tanpa membedakan huruf besar/kecil.
+// Kata kunci kosong berarti semua channel ikut tampil.
+func filterChannels(list []channel, query string) []int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	out := make([]int, 0, len(list))
+	for i, c := range list {
+		if q == "" ||
+			strings.Contains(strings.ToLower(c.Name), q) ||
+			strings.Contains(strings.ToLower(c.URL), q) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // channels diisi dari file daftar channel (lihat resolveChannels).
 var channels []channel
 
@@ -250,6 +296,11 @@ func resolveChannels(explicit string) (path string, chans []channel, warnings []
 		if len(got) == 0 {
 			continue
 		}
+		// File yang ditemukan otomatis digabung dengan daftar bawaan supaya
+		// channel baru (misalnya 2000er/2010er Hits) tetap muncul meskipun
+		// channels.txt milik user masih versi lama. File dari flag -channels
+		// sengaja tidak digabung agar tetap dipakai apa adanya.
+		got, _ = mergeDefaultChannels(got)
 		return p, got, append(warnings, bad...)
 	}
 

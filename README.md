@@ -25,6 +25,7 @@ Ditulis dalam Go dengan [Bubble Tea](https://github.com/charmbracelet/bubbletea)
 ## Fitur
 
 - **30 channel bawaan**: 18 channel ANTENNE BAYERN (Top 40, Rock Antenne, Chillout, 80er, 90er, 2000er, 2010er, Schlager, Weihnachts-Hits, dll) plus 12 radio Indonesia (iSwara, Hard Rock FM, V Radio, MNC Trijaya, RDI, Suara Giri, Elshinta, Radio Rodja, Retjo Buntung, Rama FM, Dahlia FM, Radio Sholawat).
+- **Auto-merge channel bawaan**: channel baru di daftar bawaan (misalnya `2000er Hits` dan `2010er Hits`) tetap muncul meskipun `channels.txt` lama belum memuatnya.
 - **Judul lagu real-time** dari metadata ICY (`StreamTitle`), ditampilkan sebagai teks berjalan (marquee).
 - **Spectrum analyzer** 64 bar yang dihitung dari sampel audio yang benar-benar diputar, bukan animasi palsu.
 - **Auto-reconnect**: stream yang terputus disambung ulang otomatis (channel yang sama), dengan jeda singkat.
@@ -35,6 +36,7 @@ Ditulis dalam Go dengan [Bubble Tea](https://github.com/charmbracelet/bubbletea)
 - **Layout responsif**: menyesuaikan lebar terminal, teks terpotong rapi dengan elipsis.
 - **URL kustom** bisa ditambahkan sebagai channel pertama lewat flag `-url`.
 - **Tambah URL dari layar**: tekan `a`, masukkan URL stream, lalu Enter. Channel baru langsung disisipkan di atas item pertama dan diputar (berlaku untuk sesi ini; tambahkan ke `channels.txt` bila ingin permanen).
+- **Pencarian channel**: tekan `/`, ketik nama atau URL channel, lalu pilih hasilnya dengan `↑`/`↓` dan Enter untuk langsung memutar.
 
 ## Kebutuhan
 
@@ -84,6 +86,7 @@ go run .
 | --- | --- | --- |
 | `-ch` | `1` | Nomor channel awal (1 s/d jumlah channel). Nilai di luar rentang otomatis dikoreksi ke 1. |
 | `-url` | kosong | URL stream MP3 kustom. Jika diisi, URL tersebut ditambahkan sebagai channel pertama bernama "Kustom" (sehingga `-ch 1` memilihnya). |
+| `-channels` | kosong | Lokasi file daftar channel (format: `Nama | URL`). File yang diberikan lewat flag ini dipakai apa adanya, tanpa auto-merge. |
 
 ### Kontrol keyboard
 
@@ -94,10 +97,13 @@ go run .
 | `v` / `V` | Stop (memutus stream) |
 | `b` / `n` / `→` | Channel berikutnya |
 | `z` / `p` / `←` | Channel sebelumnya |
-| `↑` / `+` / `=` | Volume naik |
-| `↓` / `-` / `_` | Volume turun |
+| `↑` / `↓` | Pindahkan kursor di playlist |
+| `Enter` | Putar channel yang dipilih |
+| `+` / `=` | Volume naik |
+| `-` / `_` | Volume turun |
 | `m` / `M` | Mute / unmute |
 | `a` / `A` | Tambah URL stream baru di atas item pertama (Enter simpan, Esc batal) |
+| `/` | Cari channel berdasarkan nama atau URL (ketik kata kunci, `↑`/`↓` pilih, Enter putar, Esc batal) |
 | `1`–`9` | Lompat langsung ke channel 1–9 |
 | `q` / `Q` / `Esc` / `Ctrl+C` | Keluar |
 
@@ -139,6 +145,8 @@ go run .
 | 30 | Radio Sholawat |
 
 Channel 1–18 memakai basis URL `https://mp3channels.webradio.antenne.de/`, sedangkan channel 19–30 adalah stream radio Indonesia. Semua stream di daftar bawaan berformat MP3 agar cocok dengan decoder aplikasi (stream AAC/HLS tidak didukung). Daftar bawaan didefinisikan di `channels.go` (variabel `defaultChannels`), dan bisa ditimpa lewat `channels.txt` atau flag `-channels`.
+
+Jika `channels.txt` yang ditemukan otomatis masih versi lama, channel bawaan yang belum ada di file tersebut (termasuk `2000er Hits` dan `2010er Hits`) otomatis ditambahkan saat aplikasi dijalankan. File yang diberikan lewat flag `-channels` sengaja tidak digabung agar tetap dipakai apa adanya.
 
 > URL stream radio bisa berubah sewaktu-waktu. Jika sebuah channel gagal (`HTTP 403`/`404` atau `Gagal decode`), perbarui URL-nya di `channels.txt` atau ganti dengan stream MP3 lain lewat tombol `a`.
 
